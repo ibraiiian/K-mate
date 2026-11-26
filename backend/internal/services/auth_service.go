@@ -55,6 +55,24 @@ func (s *AuthService) Register(req *dto.RegisterRequest) (*models.User, error) {
 	return user, nil
 }
 
+// HasAnyUser reports whether at least one user exists (used to allow bootstrapping the first owner)
+func (s *AuthService) HasAnyUser() (bool, error) {
+	count, err := s.userRepo.CountUsers()
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// IsOwner checks against the database (not just the JWT) that the user still exists and is an owner
+func (s *AuthService) IsOwner(userID int) bool {
+	user, err := s.userRepo.FindByID(userID)
+	if err != nil {
+		return false
+	}
+	return user.Role == models.UserRoleOwner
+}
+
 // Login authenticates a user and returns a JWT token
 // Returns error if credentials are invalid
 func (s *AuthService) Login(req *dto.LoginRequest) (string, *models.User, error) {

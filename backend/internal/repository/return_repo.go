@@ -9,6 +9,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ReturnRepository handles database operations for Return model
@@ -51,6 +52,68 @@ func (r *ReturnRepository) CreateReturn(
 			tx.Rollback()
 		}
 	}()
+
+	// 0. Lock the original transaction row so concurrent returns for it are serialized
+	var lockedTx models.Transaction
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		First(&lockedTx, returnHeader.TransactionID).Error; err != nil {
+		tx.Rollback()
+		return fmt.Errorf("transaksi tidak ditemukan")
+	}
+
+	// 0b. Cegah retur berulang: (sudah diretur + diminta sekarang) tidak boleh melebihi qty pembelian, per unit
+	type unitQty struct {
+		ProductUnitID int
+		Total         int
+	}
+
+	var purchasedRows []unitQty
+	if err := tx.Model(&models.TransactionDetail{}).
+		Select("product_unit_id, SUM(qty) AS total").
+		Where("transaction_id = ?", returnHeader.TransactionID).
+		Group("product_unit_id").
+		Scan(&purchasedRows).Error; err != nil {
+		tx.Rollback()
+		return fmt.Errorf("gagal memeriksa qty pembelian: %v", err)
+	}
+
+	var returnedRows []unitQty
+	if err := tx.Table("return_details AS rd").
+		Select("rd.product_unit_id, SUM(rd.qty) AS total").
+		Joins("JOIN returns r ON r.id = rd.return_id").
+		Where("r.transaction_id = ?", returnHeader.TransactionID).
+		Group("rd.product_unit_id").
+		Scan(&returnedRows).Error; err != nil {
+		tx.Rollback()
+		return fmt.Errorf("gagal memeriksa retur sebelumnya: %v", err)
+	}
+
+	purchased := make(map[int]int)
+	for _, row := range purchasedRows {
+		purchased[row.ProductUnitID] = row.Total
+	}
+	alreadyReturned := make(map[int]int)
+	for _, row := range returnedRows {
+		alreadyReturned[row.ProductUnitID] = row.Total
+	}
+	requested := make(map[int]int)
+	for _, item := range items {
+		if item.Qty <= 0 {
+			tx.Rollback()
+			return fmt.Errorf("qty retur harus lebih dari 0")
+		}
+		requested[item.ProductUnitID] += item.Qty
+	}
+	for unitID, qty := range requested {
+		if alreadyReturned[unitID]+qty > purchased[unitID] {
+			tx.Rollback()
+			sisa := purchased[unitID] - alreadyReturned[unitID]
+			if sisa < 0 {
+				sisa = 0
+			}
+			return fmt.Errorf("qty retur melebihi sisa yang bisa diretur (sisa: %d)", sisa)
+		}
+	}
 
 	// 1. Generate return number
 	returnHeader.ReturnNo = generateReturnNo()

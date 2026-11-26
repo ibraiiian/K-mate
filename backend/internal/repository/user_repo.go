@@ -43,6 +43,13 @@ func (r *UserRepository) FindByID(id int) (*models.User, error) {
 	return &user, nil
 }
 
+// CountUsers returns the total number of users
+func (r *UserRepository) CountUsers() (int64, error) {
+	var count int64
+	err := config.DB.Model(&models.User{}).Count(&count).Error
+	return count, err
+}
+
 // ExistsByUsername checks if a username already exists
 func (r *UserRepository) ExistsByUsername(username string) (bool, error) {
 	var count int64

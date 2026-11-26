@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"strings"
+
 	"k-mate-backend/internal/dto"
 	"k-mate-backend/internal/models"
 	"k-mate-backend/internal/services"
@@ -32,11 +34,37 @@ func NewAuthHandler(authService *services.AuthService) *AuthHandler {
 // @Failure 400 {object} utils.APIResponse
 // @Router /auth/register [post]
 func (h *AuthHandler) Register(c *fiber.Ctx) error {
+	// 0. Authorization:
+	//    - Jika belum ada user sama sekali → izinkan (bootstrap), akun pertama dipaksa jadi owner.
+	//    - Jika sudah ada user → wajib login sebagai owner.
+	hasUsers, err := h.authService.HasAnyUser()
+	if err != nil {
+		return utils.InternalErrorResponse(c, "Gagal memeriksa data user")
+	}
+
+	if hasUsers {
+		authHeader := c.Get("Authorization")
+		if !strings.HasPrefix(authHeader, "Bearer ") {
+			return utils.UnauthorizedResponse(c, "Token tidak ditemukan. Hanya owner yang dapat menambah user")
+		}
+		claims, err := utils.ValidateJWT(strings.TrimPrefix(authHeader, "Bearer "))
+		if err != nil {
+			return utils.UnauthorizedResponse(c, "Token tidak valid atau sudah expired")
+		}
+		if !h.authService.IsOwner(claims.UserID) {
+			return utils.ForbiddenResponse(c, "Akses ditolak. Hanya owner yang dapat menambah user")
+		}
+	}
+
 	var req dto.RegisterRequest
 
 	// 1. Parse JSON body
 	if err := c.BodyParser(&req); err != nil {
 		return utils.BadRequestResponse(c, "Format JSON tidak valid")
+	}
+
+	if !hasUsers {
+		req.Role = "owner" // akun pertama selalu owner
 	}
 
 	// 2. Basic validation

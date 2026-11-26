@@ -2,6 +2,9 @@ package services
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"strconv"
 	"time"
 
 	"k-mate-backend/internal/dto"
@@ -44,6 +47,12 @@ func (s *ReturnService) ProcessReturn(userID int, req *dto.CreateReturnRequest) 
 		return nil, errors.New("transaksi tidak ditemukan")
 	}
 
+	// 2b. Validate return window (batas waktu retur)
+	windowDays := returnWindowDays()
+	if time.Since(transaction.TransactionDate) > time.Duration(windowDays)*24*time.Hour {
+		return nil, fmt.Errorf("batas waktu retur sudah lewat (maksimal %d hari setelah transaksi)", windowDays)
+	}
+
 	// 3. Build a map of transaction details for validation
 	detailMap := make(map[int]*models.TransactionDetail)
 	for i := range transaction.TransactionDetails {
@@ -55,6 +64,7 @@ func (s *ReturnService) ProcessReturn(userID int, req *dto.CreateReturnRequest) 
 	var returnItems []repository.ReturnItem
 	var responseItems []dto.ReturnItemResponse
 	totalRefund := decimal.Zero
+	requestedPerDetail := make(map[int]int)
 
 	for _, item := range req.Items {
 		// Validate transaction detail exists
@@ -63,10 +73,17 @@ func (s *ReturnService) ProcessReturn(userID int, req *dto.CreateReturnRequest) 
 			return nil, errors.New("detail transaksi tidak valid")
 		}
 
-		// Validate qty doesn't exceed original qty
-		if item.Qty > detail.Qty {
+		// Validate qty is positive
+		if item.Qty <= 0 {
+			return nil, errors.New("qty retur harus lebih dari 0")
+		}
+
+		// Validate qty doesn't exceed original qty (termasuk jika item yang sama dikirim berulang dalam satu request)
+		requestedPerDetail[item.TransactionDetailID] += item.Qty
+		if requestedPerDetail[item.TransactionDetailID] > detail.Qty {
 			return nil, errors.New("qty retur melebihi qty pembelian")
 		}
+		// Catatan: pengecekan terhadap retur sebelumnya dilakukan di repository, di dalam DB transaction + row lock
 
 		// Validate condition
 		if item.Condition != "good" && item.Condition != "damaged" {
@@ -149,6 +166,15 @@ func (s *ReturnService) ProcessReturn(userID int, req *dto.CreateReturnRequest) 
 	}
 
 	return response, nil
+}
+
+// returnWindowDays returns the maximum age (in days) of a transaction that can still be returned.
+// Configurable via RETURN_WINDOW_DAYS, default 7.
+func returnWindowDays() int {
+	if v, err := strconv.Atoi(os.Getenv("RETURN_WINDOW_DAYS")); err == nil && v > 0 {
+		return v
+	}
+	return 7
 }
 
 // GetAllReturns retrieves all returns
