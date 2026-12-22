@@ -8,7 +8,7 @@
       <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
 
       <!-- Modal Panel -->
-      <div class="relative inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg w-full">
+      <div class="relative inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-xl w-full">
         <div class="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
           <div class="sm:flex sm:items-start">
             <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
@@ -54,27 +54,107 @@
                 </div>
 
                 <div class="border-t pt-4">
-                    <h4 class="text-sm font-bold text-gray-700 mb-2">Harga & Konversi Satuan</h4>
-                    <div class="bg-gray-50 p-3 rounded-lg space-y-3">
-                        <div>
-                            <label class="block text-xs font-medium text-gray-500">Nama Satuan (Contoh: Pcs)</label>
-                            <input v-model="unitForm.unit_name" type="text" required placeholder="Pcs" class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-1.5 px-3 text-sm">
-                        </div>
-                        <div class="grid grid-cols-2 gap-3">
-                             <div>
-                                <label class="block text-xs font-medium text-gray-500">Harga Beli</label>
-                                <input v-model="unitForm.buy_price" type="number" required class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-1.5 px-3 text-sm">
+                    <div class="flex items-center justify-between mb-3">
+                        <h4 class="text-sm font-bold text-gray-700">Harga & Konversi Satuan</h4>
+                        <button
+                            type="button"
+                            @click="addUnit"
+                            class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md border border-blue-200 transition"
+                        >
+                            + Tambah Satuan
+                        </button>
+                    </div>
+
+                    <div class="space-y-3 max-h-80 overflow-y-auto pr-1">
+                        <div
+                            v-for="(unit, index) in units"
+                            :key="unit.id ? `saved-${unit.id}` : `new-${index}`"
+                            class="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-3"
+                        >
+                            <div class="flex items-center justify-between">
+                                <div class="flex items-center gap-2">
+                                    <span class="text-xs font-semibold text-gray-700">
+                                        {{ index === 0 ? 'Satuan Dasar' : `Satuan Tambahan #${index}` }}
+                                    </span>
+                                    <span
+                                        v-if="unit.id"
+                                        class="px-1.5 py-0.5 text-[10px] font-medium bg-gray-200 text-gray-600 rounded"
+                                    >
+                                        Tersimpan
+                                    </span>
+                                </div>
+                                <button
+                                    v-if="index > 0 && !unit.id"
+                                    type="button"
+                                    @click="removeUnit(index)"
+                                    class="text-xs font-medium text-red-600 hover:text-red-700"
+                                >
+                                    Hapus
+                                </button>
                             </div>
-                             <div>
-                                <label class="block text-xs font-medium text-gray-500">Harga Jual</label>
-                                <input v-model="unitForm.sell_price" type="number" required class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-1.5 px-3 text-sm">
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500">Nama Satuan</label>
+                                    <input
+                                        v-if="index === 0"
+                                        :value="form.base_unit"
+                                        type="text"
+                                        disabled
+                                        placeholder="Mengikuti satuan dasar"
+                                        class="mt-1 block w-full border border-gray-200 bg-gray-100 text-gray-600 rounded-md shadow-sm py-1.5 px-3 text-sm cursor-not-allowed"
+                                    >
+                                    <input
+                                        v-else
+                                        v-model="unit.unit_name"
+                                        type="text"
+                                        required
+                                        placeholder="Contoh: Box, Pack, Karung"
+                                        class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-1.5 px-3 text-sm"
+                                    >
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500">Isi (dalam satuan dasar)</label>
+                                    <input
+                                        v-model.number="unit.conversion_factor"
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        required
+                                        :disabled="index === 0 || Boolean(unit.id)"
+                                        :class="[
+                                            'mt-1 block w-full border rounded-md shadow-sm py-1.5 px-3 text-sm',
+                                            (index === 0 || unit.id)
+                                                ? 'border-gray-200 bg-gray-100 text-gray-600 cursor-not-allowed'
+                                                : 'border-gray-300'
+                                        ]"
+                                    >
+                                    <p v-if="index > 0 && unit.id" class="mt-1 text-[11px] text-gray-500">
+                                        Isi satuan tersimpan dikunci agar perhitungan stok retur tetap akurat.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500">Harga Beli</label>
+                                    <input v-model.number="unit.buy_price" type="number" min="0" step="any" required class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-1.5 px-3 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500">Harga Jual</label>
+                                    <input v-model.number="unit.sell_price" type="number" min="0" step="any" required class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-1.5 px-3 text-sm">
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <div v-if="!isEditMode" class="bg-blue-50 p-3 rounded text-xs text-blue-700">
-                    <p>Satuan dasar otomatis dianggap memiliki konversi 1. Anda dapat menambahkan satuan lain nanti.</p>
+                <div v-if="formError" class="bg-red-50 border border-red-200 p-3 rounded text-xs text-red-700">
+                    {{ formError }}
+                </div>
+
+                <div class="bg-blue-50 p-3 rounded text-xs text-blue-700">
+                    <p>Satuan dasar otomatis mengikuti kolom Satuan Dasar dengan isi 1. Satuan yang sudah tersimpan tidak dapat dihapus dan isinya dikunci untuk menjaga riwayat transaksi & retur. Anda dapat menambahkan satuan baru kapan saja.</p>
                 </div>
 
                 <div class="flex justify-end gap-3 mt-6">
@@ -112,47 +192,86 @@ const emit = defineEmits(['close', 'submit'])
 
 const isEditMode = computed(() => props.product && props.product.id)
 
-const form = reactive({
-    name: '',
-    base_unit: '',
-    stock_qty: 0,
-})
-
-const unitForm = reactive({
+const createBaseUnit = () => ({
+    id: null,
     unit_name: '',
     conversion_factor: 1,
     buy_price: 0,
     sell_price: 0
 })
 
+const form = reactive({
+    name: '',
+    base_unit: '',
+    stock_qty: 0,
+})
+
+const units = ref([createBaseUnit()])
+const formError = ref('')
+
 const selectedFile = ref(null)
 const imagePreview = ref(null)
+
+// Keep base unit name synced with form.base_unit
+watch(() => form.base_unit, (val) => {
+    if (units.value.length > 0) {
+        units.value[0].unit_name = val
+    }
+})
+
+const addUnit = () => {
+    units.value.push({
+        id: null,
+        unit_name: '',
+        conversion_factor: '',
+        buy_price: 0,
+        sell_price: 0
+    })
+}
+
+const removeUnit = (index) => {
+    if (index > 0 && !units.value[index]?.id) {
+        units.value.splice(index, 1)
+    }
+}
 
 // Reset function defined BEFORE watcher
 const resetForm = () => {
     form.name = ''
     form.base_unit = ''
     form.stock_qty = 0
-    unitForm.unit_name = ''
-    unitForm.buy_price = 0
-    unitForm.sell_price = 0
+    units.value = [createBaseUnit()]
+    formError.value = ''
     selectedFile.value = null
     imagePreview.value = null
 }
 
 // Watch for product change to prefill form
 watch(() => props.product, (newProduct) => {
+    formError.value = ''
     if (newProduct && newProduct.id) {
         form.name = newProduct.name || ''
         form.base_unit = newProduct.base_unit || ''
         form.stock_qty = newProduct.stock_qty || 0
         
-        // Prefill unit if exists
+        // Prefill all saved units, placing base unit (conversion_factor === 1) first
         if (newProduct.units && newProduct.units.length > 0) {
-            const unit = newProduct.units[0]
-            unitForm.unit_name = unit.unit_name || ''
-            unitForm.buy_price = unit.buy_price || 0
-            unitForm.sell_price = unit.sell_price || 0
+            const copied = newProduct.units.map(u => ({
+                id: u.id,
+                unit_name: u.unit_name || '',
+                conversion_factor: Number(u.conversion_factor),
+                buy_price: Number(u.buy_price ?? 0),
+                sell_price: Number(u.sell_price ?? 0)
+            }))
+            let baseIndex = copied.findIndex(u => u.conversion_factor === 1)
+            if (baseIndex === -1) baseIndex = 0
+            const [baseUnit] = copied.splice(baseIndex, 1)
+            baseUnit.unit_name = form.base_unit
+            units.value = [baseUnit, ...copied]
+        } else {
+            const baseUnit = createBaseUnit()
+            baseUnit.unit_name = form.base_unit
+            units.value = [baseUnit]
         }
         
         // Prefill image
@@ -179,40 +298,90 @@ const handleFileUpload = (event) => {
     }
 }
 
+const validateAndBuildUnits = (includeIds) => {
+    const trimmedBaseUnit = form.base_unit.trim()
+    if (!trimmedBaseUnit) {
+        formError.value = 'Satuan dasar wajib diisi.'
+        return null
+    }
+
+    const seenNames = new Set()
+    const payload = []
+
+    for (let i = 0; i < units.value.length; i++) {
+        const u = units.value[i]
+        const unitName = i === 0 ? trimmedBaseUnit : (u.unit_name || '').trim()
+        if (!unitName) {
+            formError.value = `Nama satuan pada baris #${i + 1} wajib diisi.`
+            return null
+        }
+
+        const key = unitName.toLowerCase()
+        if (seenNames.has(key)) {
+            formError.value = `Nama satuan "${unitName}" duplikat. Gunakan nama satuan yang berbeda.`
+            return null
+        }
+        seenNames.add(key)
+
+        const rawFactor = i === 0 ? 1 : u.conversion_factor
+        const factor = Number(rawFactor)
+        if (rawFactor === '' || rawFactor === null || rawFactor === undefined || !Number.isInteger(factor) || factor <= 0) {
+            formError.value = `Isi satuan "${unitName}" harus berupa bilangan bulat lebih dari 0.`
+            return null
+        }
+
+        const buyPrice = parseFloat(u.buy_price)
+        const sellPrice = parseFloat(u.sell_price)
+        if (Number.isNaN(buyPrice) || buyPrice < 0) {
+            formError.value = `Harga beli untuk satuan "${unitName}" tidak boleh negatif.`
+            return null
+        }
+        if (Number.isNaN(sellPrice) || sellPrice < 0) {
+            formError.value = `Harga jual untuk satuan "${unitName}" tidak boleh negatif.`
+            return null
+        }
+
+        const unitData = {
+            unit_name: unitName,
+            conversion_factor: factor,
+            buy_price: buyPrice,
+            sell_price: sellPrice
+        }
+        if (includeIds && u.id) {
+            unitData.id = u.id
+        }
+        payload.push(unitData)
+    }
+
+    return payload
+}
+
 const handleSubmit = () => {
+    formError.value = ''
+
+    const unitsPayload = validateAndBuildUnits(Boolean(isEditMode.value))
+    if (!unitsPayload) {
+        return
+    }
+
     if (isEditMode.value) {
-        // Edit Mode - Send product data with ID and units
+        // Edit Mode - Send product data with ID and all units
         const updateData = {
             id: props.product.id,
-            name: form.name,
-            base_unit: form.base_unit,
-            stock_qty: parseInt(form.stock_qty),
-            units: [
-                {
-                    id: props.product.units?.[0]?.id, // Include unit ID for update
-                    unit_name: unitForm.unit_name,
-                    conversion_factor: 1,
-                    buy_price: parseFloat(unitForm.buy_price),
-                    sell_price: parseFloat(unitForm.sell_price)
-                }
-            ]
+            name: form.name.trim(),
+            base_unit: form.base_unit.trim(),
+            stock_qty: parseInt(form.stock_qty, 10),
+            units: unitsPayload
         }
         emit('submit', updateData, selectedFile.value)
     } else {
         // Add Mode - Use FormData
         const productData = {
-            name: form.name,
-            base_unit: form.base_unit,
-            stock_qty: parseInt(form.stock_qty),
+            name: form.name.trim(),
+            base_unit: form.base_unit.trim(),
+            stock_qty: parseInt(form.stock_qty, 10),
             min_stock_alert: 10,
-            units: [
-                {
-                    unit_name: unitForm.unit_name,
-                    conversion_factor: 1,
-                    buy_price: parseFloat(unitForm.buy_price),
-                    sell_price: parseFloat(unitForm.sell_price)
-                }
-            ]
+            units: unitsPayload
         }
 
         const formData = new FormData()

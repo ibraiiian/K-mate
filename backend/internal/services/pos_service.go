@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"k-mate-backend/internal/dto"
@@ -77,7 +78,7 @@ func (s *POSService) Checkout(userID int, cashierName string, req *dto.CheckoutR
 		// Check if stock is sufficient
 		if product.StockQty < stockToDeduct {
 			return nil, errors.New("stok tidak cukup untuk " + product.Name +
-				". Tersedia: " + string(rune(product.StockQty)) + " " + product.BaseUnit)
+				". Tersedia: " + strconv.Itoa(product.StockQty) + " " + product.BaseUnit)
 		}
 
 		// Calculate subtotal

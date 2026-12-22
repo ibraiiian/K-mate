@@ -135,16 +135,6 @@ K-Mate/
 
 ---
 
-## 🔐 Default Credentials
-
-| Role | Username | Password |
-|------|----------|----------|
-| Owner | `owner` | `owner123` |
-| Admin | `admin` | `admin123` |
-| Kasir | `kasir` | `kasir123` |
-
----
-
 ## 📝 API Endpoints
 
 | Method | Endpoint | Description |

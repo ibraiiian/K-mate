@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"strings"
 
 	"k-mate-backend/internal/dto"
 	"k-mate-backend/internal/models"
@@ -24,12 +25,19 @@ func NewInventoryService(productRepo *repository.ProductRepository) *InventorySe
 
 // CreateProduct creates a new product with its unit variants
 func (s *InventoryService) CreateProduct(req *dto.CreateProductRequest) (*models.Product, error) {
-	// 1. Validate units
+	// 1. Validate base unit and units
+	trimmedBaseUnit := strings.TrimSpace(req.BaseUnit)
+	if trimmedBaseUnit == "" {
+		return nil, errors.New("satuan dasar (base_unit) wajib diisi")
+	}
+
 	if len(req.Units) == 0 {
 		return nil, errors.New("minimal harus ada 1 satuan/unit")
 	}
 
-	for _, unit := range req.Units {
+	seenNames := make(map[string]bool)
+	units := make([]models.ProductUnit, len(req.Units))
+	for i, unit := range req.Units {
 		if unit.ConversionFactor <= 0 {
 			return nil, errors.New("conversion_factor harus lebih dari 0")
 		}
@@ -39,13 +47,36 @@ func (s *InventoryService) CreateProduct(req *dto.CreateProductRequest) (*models
 		if unit.SellPrice.LessThan(decimal.Zero) {
 			return nil, errors.New("sell_price tidak boleh negatif")
 		}
+
+		var unitName string
+		if unit.ConversionFactor == 1 {
+			unitName = trimmedBaseUnit
+		} else {
+			unitName = strings.TrimSpace(unit.UnitName)
+			if unitName == "" {
+				return nil, errors.New("nama satuan wajib diisi")
+			}
+		}
+
+		key := strings.ToLower(unitName)
+		if seenNames[key] {
+			return nil, errors.New("nama satuan tidak boleh duplikat dalam satu produk")
+		}
+		seenNames[key] = true
+
+		units[i] = models.ProductUnit{
+			UnitName:         unitName,
+			ConversionFactor: unit.ConversionFactor,
+			BuyPrice:         unit.BuyPrice,
+			SellPrice:        unit.SellPrice,
+		}
 	}
 
 	// 2. Create product model
 	product := &models.Product{
 		ProductCode:   req.ProductCode,
-		Name:          req.Name,
-		BaseUnit:      req.BaseUnit,
+		Name:          strings.TrimSpace(req.Name),
+		BaseUnit:      trimmedBaseUnit,
 		StockQty:      req.StockQty,
 		MinStockAlert: req.MinStockAlert,
 		ImagePath:     req.ImagePath,
@@ -56,18 +87,7 @@ func (s *InventoryService) CreateProduct(req *dto.CreateProductRequest) (*models
 		product.MinStockAlert = 10
 	}
 
-	// 3. Create product units
-	units := make([]models.ProductUnit, len(req.Units))
-	for i, u := range req.Units {
-		units[i] = models.ProductUnit{
-			UnitName:         u.UnitName,
-			ConversionFactor: u.ConversionFactor,
-			BuyPrice:         u.BuyPrice,
-			SellPrice:        u.SellPrice,
-		}
-	}
-
-	// 4. Save to database with transaction
+	// 3. Save to database with transaction
 	if err := s.productRepo.CreateProductWithUnits(product, units); err != nil {
 		return nil, errors.New("gagal menyimpan produk: " + err.Error())
 	}
@@ -107,18 +127,20 @@ func (s *InventoryService) SearchProducts(name string) ([]models.Product, error)
 
 // UpdateProduct updates a product
 func (s *InventoryService) UpdateProduct(id int, req *dto.UpdateProductRequest) (*models.Product, error) {
-	// 1. Find existing product
+	// 1. Find existing product with units
 	product, err := s.productRepo.FindByID(id)
 	if err != nil {
 		return nil, errors.New("produk tidak ditemukan")
 	}
 
-	// 2. Update fields
-	if req.Name != "" {
-		product.Name = req.Name
+	// 2. Apply product field updates in memory first
+	trimmedName := strings.TrimSpace(req.Name)
+	if trimmedName != "" {
+		product.Name = trimmedName
 	}
-	if req.BaseUnit != "" {
-		product.BaseUnit = req.BaseUnit
+	trimmedBaseUnit := strings.TrimSpace(req.BaseUnit)
+	if trimmedBaseUnit != "" {
+		product.BaseUnit = trimmedBaseUnit
 	}
 	if req.ProductCode != nil {
 		product.ProductCode = req.ProductCode
@@ -133,30 +155,131 @@ func (s *InventoryService) UpdateProduct(id int, req *dto.UpdateProductRequest) 
 		product.ImagePath = req.ImagePath
 	}
 
-	// 3. Save product changes
-	if err := s.productRepo.Update(product); err != nil {
+	// 3. Build existing unit lookup and validate ALL requested units before saving anything
+	existingByID := make(map[int]models.ProductUnit, len(product.ProductUnits))
+	finalNames := make(map[int]string, len(product.ProductUnits))
+	for _, u := range product.ProductUnits {
+		existingByID[u.ID] = u
+		finalNames[u.ID] = u.UnitName
+	}
+
+	var unitsToUpdate []models.ProductUnit
+	var unitsToCreate []models.ProductUnit
+	seenUpdateIDs := make(map[int]bool)
+
+	for _, unitReq := range req.Units {
+		if unitReq.ID < 0 {
+			return nil, errors.New("id satuan tidak valid")
+		}
+		if unitReq.ConversionFactor <= 0 {
+			return nil, errors.New("conversion_factor harus lebih dari 0")
+		}
+		if unitReq.BuyPrice.LessThan(decimal.Zero) {
+			return nil, errors.New("buy_price tidak boleh negatif")
+		}
+		if unitReq.SellPrice.LessThan(decimal.Zero) {
+			return nil, errors.New("sell_price tidak boleh negatif")
+		}
+
+		if unitReq.ID > 0 {
+			if seenUpdateIDs[unitReq.ID] {
+				return nil, errors.New("id satuan duplikat dalam request")
+			}
+			seenUpdateIDs[unitReq.ID] = true
+
+			existing, ok := existingByID[unitReq.ID]
+			if !ok {
+				return nil, errors.New("satuan tidak ditemukan atau bukan milik produk ini")
+			}
+
+			// Lock conversion_factor on saved units to keep return stock calculations accurate
+			if unitReq.ConversionFactor != existing.ConversionFactor {
+				return nil, errors.New("isi satuan (conversion_factor) untuk satuan yang sudah tersimpan tidak boleh diubah")
+			}
+
+			var unitName string
+			if existing.ConversionFactor == 1 {
+				unitName = product.BaseUnit
+			} else {
+				unitName = strings.TrimSpace(unitReq.UnitName)
+				if unitName == "" {
+					return nil, errors.New("nama satuan wajib diisi")
+				}
+			}
+
+			finalNames[existing.ID] = unitName
+			unitsToUpdate = append(unitsToUpdate, models.ProductUnit{
+				ID:               existing.ID,
+				ProductID:        product.ID,
+				UnitName:         unitName,
+				ConversionFactor: existing.ConversionFactor,
+				BuyPrice:         unitReq.BuyPrice,
+				SellPrice:        unitReq.SellPrice,
+			})
+		} else {
+			var unitName string
+			if unitReq.ConversionFactor == 1 {
+				unitName = product.BaseUnit
+			} else {
+				unitName = strings.TrimSpace(unitReq.UnitName)
+				if unitName == "" {
+					return nil, errors.New("nama satuan wajib diisi")
+				}
+			}
+
+			unitsToCreate = append(unitsToCreate, models.ProductUnit{
+				ProductID:        product.ID,
+				UnitName:         unitName,
+				ConversionFactor: unitReq.ConversionFactor,
+				BuyPrice:         unitReq.BuyPrice,
+				SellPrice:        unitReq.SellPrice,
+			})
+		}
+	}
+
+	// Keep existing base unit name synced when base_unit is updated without including that unit in req.Units
+	if trimmedBaseUnit != "" {
+		for _, u := range product.ProductUnits {
+			if u.ConversionFactor == 1 && !seenUpdateIDs[u.ID] {
+				finalNames[u.ID] = product.BaseUnit
+				unitsToUpdate = append(unitsToUpdate, models.ProductUnit{
+					ID:               u.ID,
+					ProductID:        product.ID,
+					UnitName:         product.BaseUnit,
+					ConversionFactor: u.ConversionFactor,
+					BuyPrice:         u.BuyPrice,
+					SellPrice:        u.SellPrice,
+				})
+			}
+		}
+	}
+
+	// Reject duplicate unit names across all existing (after updates) and newly created units
+	seenNames := make(map[string]bool)
+	for _, name := range finalNames {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if seenNames[key] {
+			return nil, errors.New("nama satuan tidak boleh duplikat dalam satu produk")
+		}
+		seenNames[key] = true
+	}
+	for _, u := range unitsToCreate {
+		key := strings.ToLower(strings.TrimSpace(u.UnitName))
+		if seenNames[key] {
+			return nil, errors.New("nama satuan tidak boleh duplikat dalam satu produk")
+		}
+		seenNames[key] = true
+	}
+
+	// 4. Save product and units atomically
+	if err := s.productRepo.UpdateProductWithUnits(product, unitsToUpdate, unitsToCreate); err != nil {
 		return nil, errors.New("gagal mengupdate produk: " + err.Error())
 	}
 
-	// 4. Update units if provided
-	if len(req.Units) > 0 {
-		for _, unitReq := range req.Units {
-			if unitReq.ID > 0 {
-				// Update existing unit
-				unit, err := s.productRepo.FindUnitByID(unitReq.ID)
-				if err == nil && unit != nil {
-					unit.UnitName = unitReq.UnitName
-					if unitReq.ConversionFactor > 0 {
-						unit.ConversionFactor = unitReq.ConversionFactor
-					}
-					unit.BuyPrice = unitReq.BuyPrice
-					unit.SellPrice = unitReq.SellPrice
-					s.productRepo.UpdateUnit(unit)
-				}
-			}
-		}
-		// Reload product with updated units
-		product, _ = s.productRepo.FindByID(id)
+	// 5. Reload product with updated units
+	product, err = s.productRepo.FindByID(id)
+	if err != nil {
+		return nil, errors.New("gagal memuat ulang data produk: " + err.Error())
 	}
 
 	return product, nil
@@ -219,8 +342,8 @@ func (s *InventoryService) UpdateProductUnit(unitID int, req *dto.ProductUnitReq
 		return nil, errors.New("unit tidak ditemukan")
 	}
 
-	if req.ConversionFactor > 0 {
-		unit.ConversionFactor = req.ConversionFactor
+	if req.ConversionFactor > 0 && req.ConversionFactor != unit.ConversionFactor {
+		return nil, errors.New("isi satuan (conversion_factor) untuk satuan yang sudah tersimpan tidak boleh diubah")
 	}
 	if req.UnitName != "" {
 		unit.UnitName = req.UnitName

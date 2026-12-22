@@ -120,6 +120,66 @@ func (r *ProductRepository) Update(product *models.Product) error {
 		}).Error
 }
 
+// UpdateProductWithUnits updates a product, updates existing units, and creates new units in a single transaction
+func (r *ProductRepository) UpdateProductWithUnits(product *models.Product, unitsToUpdate []models.ProductUnit, unitsToCreate []models.ProductUnit) error {
+	tx := config.DB.Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+
+	defer func() {
+		if rec := recover(); rec != nil {
+			tx.Rollback()
+		}
+	}()
+
+	// 1. Update product fields
+	if err := tx.Model(&models.Product{}).
+		Where("id = ?", product.ID).
+		Updates(map[string]interface{}{
+			"product_code":    product.ProductCode,
+			"name":            product.Name,
+			"base_unit":       product.BaseUnit,
+			"stock_qty":       product.StockQty,
+			"min_stock_alert": product.MinStockAlert,
+			"image_path":      product.ImagePath,
+		}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	// 2. Update existing units (never modify conversion_factor or product_id)
+	for _, u := range unitsToUpdate {
+		result := tx.Model(&models.ProductUnit{}).
+			Where("id = ? AND product_id = ?", u.ID, product.ID).
+			Updates(map[string]interface{}{
+				"unit_name":  u.UnitName,
+				"buy_price":  u.BuyPrice,
+				"sell_price": u.SellPrice,
+			})
+		if result.Error != nil {
+			tx.Rollback()
+			return result.Error
+		}
+	}
+
+	// 3. Create new units
+	for _, u := range unitsToCreate {
+		u.ProductID = product.ID
+		if err := tx.Create(&u).Error; err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+
+	// 4. Commit transaction
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+
+	return nil
+}
+
 // UpdateStock updates product stock quantity
 func (r *ProductRepository) UpdateStock(productID int, newStock int) error {
 	return config.DB.Model(&models.Product{}).
