@@ -61,7 +61,7 @@ K-Mate adalah aplikasi Point of Sale (POS) lengkap untuk toko bangunan dengan fi
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 20.19+ atau 22.12+
 - Go 1.25+
 - MySQL 8.0, atau Docker untuk menjalankannya
 - Groq API Key (untuk AI features)
