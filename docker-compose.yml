@@ -17,9 +17,9 @@ services:
       # Volume 1: Agar data tidak hilang saat docker dimatikan
       - mysql_data:/var/lib/mysql
       
-      # Volume 2: MAGIC STEP! 
-      # Ini akan otomatis menjalankan file schema.sql kamu saat database pertama kali dibuat.
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      # Tabel dibuat otomatis oleh backend (GORM AutoMigrate) saat pertama dijalankan.
+      # Baris di bawah dinonaktifkan karena file schema.sql tidak ada di repo.
+      # - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
     networks:
       - kmate_network
 
